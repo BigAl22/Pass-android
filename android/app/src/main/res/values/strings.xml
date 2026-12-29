@@ -1,0 +1,5 @@
+<resources>
+    <!-- Working title. A name for the Play Store must not contain "Android" or the name of another app. -->
+    <string name="app_name">New Pass</string>
+    <string name="autofill_choose">Choose a password</string>
+</resources>

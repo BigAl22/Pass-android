@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "New-Android-Pass"
 
-include("core")
+include("core", "app")
