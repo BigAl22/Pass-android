@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,7 +90,7 @@ fun SetupScreen(model: AppModel, modifier: Modifier) {
       )
       ServerForm(model, url, { url = it }, password, { password = it })
       Label(
-        if (model.keys.isEmpty()) "No key imported yet."
+        if (model.keys.isEmpty()) "No GPG key imported yet. It opens your passwords and is not the same as an SSH key."
         else "Keys: " + model.keys.joinToString { it.name },
         Modifier.padding(top = 16.dp, bottom = 6.dp),
       )
@@ -98,7 +99,7 @@ fun SetupScreen(model: AppModel, modifier: Modifier) {
         model.connectStore(url, password)
       }
     }
-    Choice("Theme", themeNames.map { it to it }, settings.theme) { settings.theme = it }
+    ThemePicker(model)
     Spacer(Modifier.size(24.dp))
   }
 }
@@ -183,8 +184,9 @@ fun GeneratorScreen(model: AppModel, modifier: Modifier) {
     Column(
       Modifier.fillMaxWidth()
         .padding(vertical = 8.dp)
+        .clip(palette.shape)
         .background(palette.control)
-        .border(1.dp, if (palette.look == Look.Flat) palette.control else palette.outline)
+        .border(1.dp, if (palette.outlined) palette.outline else palette.control, palette.shape)
         .padding(16.dp)
     ) {
       SelectionContainer {
@@ -242,7 +244,7 @@ fun GeneratorScreen(model: AppModel, modifier: Modifier) {
 @Composable
 private fun ImportButton(model: AppModel) {
   val pick = importLauncher(model)
-  Button("Import a key file") { pick() }
+  Button("Import my GPG key") { pick() }
 }
 
 @Composable
@@ -389,8 +391,8 @@ fun SettingsScreen(model: AppModel, version: String, modifier: Modifier) {
   val context = LocalContext.current
   Scrolling(modifier) {
     Panel("Appearance") {
-      Choice("Theme", themeNames.map { it to it }, settings.theme) { settings.theme = it }
-      if (settings.theme in listOf("System", "Light", "Dark")) {
+      ThemePicker(model)
+      if (settings.theme in plainThemes) {
         Label("Accent colour", Modifier.padding(top = 8.dp, bottom = 6.dp))
         Row(
           Modifier.horizontalScroll(rememberScrollState()),
@@ -410,6 +412,12 @@ fun SettingsScreen(model: AppModel, version: String, modifier: Modifier) {
           }
         }
       }
+      val palette = LocalPalette.current
+      val active = settings.customThemes.firstOrNull { it.id == settings.theme }
+      Row(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button("Make your own", accent = true) { model.createTheme(palette) }
+        if (active != null) Button("Edit") { model.openTheme(active) }
+      }
     }
     Panel("Security") {
       Choice(
@@ -425,6 +433,13 @@ fun SettingsScreen(model: AppModel, version: String, modifier: Modifier) {
         settings.clipboardSeconds,
       ) {
         settings.clipboardSeconds = it
+      }
+      Switch(
+        "Ask for a PIN after the fingerprint",
+        settings.pinAfterFingerprint,
+        note = "Android accepts every fingerprint saved on this phone, also those of other people. Changing this asks for your passphrase once.",
+      ) {
+        model.setPinAfterFingerprint(it)
       }
       Switch(
         "Allow screenshots",
@@ -481,4 +496,5 @@ fun SettingsScreen(model: AppModel, version: String, modifier: Modifier) {
       )
     }
   }
+  CommandBar(emptyList())
 }

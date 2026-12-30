@@ -44,8 +44,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,6 +61,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
@@ -95,14 +98,14 @@ fun Label(
       fontSize = size.sp,
       lineHeight = (size * 1.35f).sp,
       fontWeight = weight,
-      fontFamily = if (mono) FontFamily.Monospace else FontFamily.SansSerif,
+      fontFamily = if (mono) FontFamily.Monospace else LocalPalette.current.lettering.family,
     ),
     maxLines = maxLines,
     overflow = TextOverflow.Ellipsis,
   )
 }
 
-/** Names and headings, projected as glowing scan lines in the hologram theme. */
+/** Names and headings, with the effect of the theme. */
 @Composable
 fun Title(
   text: String,
@@ -118,26 +121,27 @@ fun Title(
       fontSize = size.sp,
       lineHeight = (size * 1.3f).sp,
       fontWeight = weight,
-      fontFamily = FontFamily.SansSerif,
+      fontFamily = palette.lettering.family,
     )
   val style =
-    when (palette.look) {
-      Look.Flat -> base.copy(color = color)
-      Look.Neon ->
-        base.copy(color = color, shadow = Shadow(Color(0x99FF4655), Offset(2f, 0f), blurRadius = 1f))
-      Look.Hologram ->
+    when (palette.titleEffect) {
+      TitleEffect.None -> base.copy(color = color)
+      TitleEffect.Glow -> base.copy(color = color, shadow = Shadow(palette.glow.copy(alpha = 0.7f), Offset.Zero, blurRadius = 18f))
+      TitleEffect.Shadow ->
+        base.copy(color = color, shadow = Shadow(palette.glow.copy(alpha = 0.6f), Offset(2f, 0f), blurRadius = 1f))
+      TitleEffect.Projection ->
         base.copy(
           brush =
             Brush.verticalGradient(
-              0f to Color.White,
-              0.6f to Color(0xFFC9EEFF),
-              0.75f to Color(0xFF7CD0F5),
-              1f to Color.White,
+              0f to palette.text,
+              0.6f to lerp(palette.text, palette.glow, 0.3f),
+              0.75f to lerp(palette.text, palette.glow, 0.75f),
+              1f to palette.text,
               startY = 0f,
               endY = 9f,
               tileMode = TileMode.Repeated,
             ),
-          shadow = Shadow(Color(0xCC4FC3F7), Offset.Zero, blurRadius = 16f),
+          shadow = Shadow(palette.glow.copy(alpha = 0.8f), Offset.Zero, blurRadius = 16f),
         )
     }
   BasicText(text, modifier, style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
@@ -189,7 +193,7 @@ fun Button(
       .background(fill)
       .border(
         if (pressed) 2.dp else 1.dp,
-        if (pressed || palette.look != Look.Flat) palette.outline else fill,
+        if (pressed || palette.outlined) palette.outline else fill,
         palette.shape,
       )
       .clickable(interaction, null, enabled, role = Role.Button, onClick = onClick)
@@ -240,7 +244,7 @@ fun TextBox(
           TextStyle(
             color = palette.text,
             fontSize = 16.sp,
-            fontFamily = if (mono) FontFamily.Monospace else FontFamily.SansSerif,
+            fontFamily = if (mono) FontFamily.Monospace else palette.lettering.family,
           ),
         singleLine = lines == 1,
         minLines = lines,
@@ -249,7 +253,8 @@ fun TextBox(
           if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         // Password keyboards do not learn what is typed
         keyboardOptions =
-          if (secret || mono) keyboard.copy(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+          if (keyboard.keyboardType == KeyboardType.NumberPassword) keyboard
+          else if (secret || mono) keyboard.copy(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
           else keyboard,
         keyboardActions = if (onDone != null) KeyboardActions { onDone() } else KeyboardActions.Default,
         interactionSource = interaction,
@@ -385,17 +390,16 @@ fun Item(
         .clip(palette.shape)
         .then(
           // A projection has edges but no solid areas
-          if (palette.look == Look.Hologram)
-            Modifier.background(square.copy(alpha = 0.12f)).border(1.dp, square.copy(alpha = 0.7f))
+          if (palette.hollowTiles)
+            Modifier.background(square.copy(alpha = 0.12f)).border(1.dp, square.copy(alpha = 0.7f), palette.shape)
           else Modifier.background(square)
         ),
       contentAlignment = Alignment.Center,
     ) {
       val tint =
         when {
-          palette.look == Look.Hologram -> square
-          warning -> if (palette.dark) Color.Black else Color.White
-          else -> palette.onAccent
+          palette.hollowTiles -> if (warning) palette.error else palette.accentText
+          else -> on(square)
         }
       if (icon != null) Icon(icon, tint)
       else Label(title.trim().take(1).uppercase(), color = tint, size = 19)
@@ -417,15 +421,20 @@ fun Panel(title: String, modifier: Modifier = Modifier, content: @Composable Col
     Column(
       Modifier.fillMaxWidth()
         .then(
-          when (palette.look) {
-            Look.Flat -> Modifier
-            Look.Neon ->
+          when (palette.boxes) {
+            Boxes.None -> Modifier
+            Boxes.Frame ->
+              Modifier.clip(palette.shape)
+                .background(palette.chrome.copy(alpha = 0.85f))
+                .border(1.dp, palette.outline, palette.shape)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+            Boxes.Stripe ->
               Modifier.clip(palette.shape)
                 .background(palette.chrome)
                 .border(1.dp, palette.outline, palette.shape)
                 .drawBehind { drawRect(palette.accent, size = Size(4.dp.toPx(), size.height)) }
                 .padding(start = 18.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)
-            Look.Hologram ->
+            Boxes.Brackets ->
               Modifier.background(palette.chrome.copy(alpha = 0.6f))
                 .drawBehind { brackets(palette) }
                 .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -448,33 +457,46 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.brackets(palette: P
   drawRect(palette.error, Offset(0f, length * 1.6f), Size(3.dp.toPx(), length))
 }
 
-class Command(val icon: ImageVector, val label: String, val onClick: () -> Unit)
+class Command(val icon: ImageVector, val label: String, val active: Boolean = false, val onClick: () -> Unit)
 
-/** The bar at the bottom with everything that can be done on a page. */
+/** What is always on the left of the command bar. */
+val LocalFooter = staticCompositionLocalOf { emptyList<Command>() }
+
+/** The bar at the bottom, with everything that can be done on a page on the right. */
 @Composable
 fun CommandBar(commands: List<Command>) {
-  val palette = LocalPalette.current
-  Row(
-    Modifier.fillMaxWidth()
-      .background(palette.chrome)
-      .drawBehind {
-        if (palette.look != Look.Flat) drawRect(palette.divider, size = Size(size.width, 1.dp.toPx()))
-      },
-    horizontalArrangement = Arrangement.End,
-  ) {
-    for (command in commands) {
-      Column(
-        Modifier.widthIn(min = 72.dp)
-          .height(60.dp)
-          .clickable(role = Role.Button, onClick = command.onClick)
-          .padding(horizontal = 8.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Icon(command.icon, palette.accentText.takeIf { palette.look != Look.Flat } ?: palette.text)
-        Label(command.label, Modifier.padding(top = 4.dp), size = 12, maxLines = 1)
-      }
+  val palette = LocalPalette.current.inBars()
+  CompositionLocalProvider(LocalPalette provides palette) {
+    Row(
+      Modifier.fillMaxWidth()
+        .background(palette.chrome)
+        .drawBehind {
+          if (palette.outlined) drawRect(palette.divider, size = Size(size.width, 1.dp.toPx()))
+        }
+    ) {
+      for (command in LocalFooter.current) CommandButton(command)
+      Spacer(Modifier.weight(1f))
+      for (command in commands) CommandButton(command)
     }
+  }
+}
+
+@Composable
+private fun CommandButton(command: Command) {
+  val palette = LocalPalette.current
+  Column(
+    Modifier.widthIn(min = 66.dp)
+      .height(60.dp)
+      .drawBehind {
+        if (command.active) drawRect(palette.accentText, size = Size(size.width, 3.dp.toPx()))
+      }
+      .clickable(role = Role.Button, onClick = command.onClick)
+      .padding(horizontal = 6.dp),
+    verticalArrangement = Arrangement.Center,
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Icon(command.icon, if (palette.outlined || command.active) palette.accentText else palette.text)
+    Label(command.label, Modifier.padding(top = 4.dp), size = 12, maxLines = 1)
   }
 }
 
@@ -511,8 +533,9 @@ fun ContentDialog(title: String, onDismiss: () -> Unit, buttons: @Composable () 
     Column(
       Modifier.widthIn(max = 460.dp)
         .fillMaxWidth()
+        .clip(palette.shape)
         .background(palette.chrome)
-        .border(1.dp, palette.accentText)
+        .border(1.dp, palette.accentText, palette.shape)
         .padding(20.dp)
     ) {
       Title(title, Modifier.padding(bottom = 12.dp), 20, weight = FontWeight.Normal, maxLines = 4)
@@ -544,7 +567,7 @@ fun MenuItem(icon: ImageVector, text: String, active: Boolean, badge: String? = 
     Label(text, Modifier.weight(1f).padding(start = 18.dp))
     if (badge != null)
       Box(Modifier.padding(end = 16.dp).background(palette.error).padding(horizontal = 7.dp, vertical = 1.dp)) {
-        Label(badge, color = if (palette.dark) Color.Black else Color.White, size = 13)
+        Label(badge, color = on(palette.error), size = 13)
       }
   }
 }

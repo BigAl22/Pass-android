@@ -1,4 +1,4 @@
-# New Android Pass
+# Pass-android
 
 A fork of [pass](https://www.passwordstore.org/), the standard unix password manager by Jason A.
 Donenfeld, with an app for Android in the flat style of Windows 10. Both use the same files, so a

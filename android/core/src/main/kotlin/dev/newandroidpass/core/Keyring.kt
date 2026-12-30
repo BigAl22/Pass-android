@@ -5,6 +5,7 @@
 package dev.newandroidpass.core
 
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import org.bouncycastle.openpgp.api.OpenPGPCertificate
 import org.bouncycastle.openpgp.api.OpenPGPKey
@@ -12,6 +13,7 @@ import org.bouncycastle.openpgp.api.OpenPGPKeyReader
 import org.pgpainless.PGPainless
 import org.pgpainless.algorithm.Feature
 import org.pgpainless.algorithm.KeyFlag
+import org.pgpainless.decryption_verification.ConsumerOptions
 import org.pgpainless.key.generation.KeySpec
 import org.pgpainless.key.generation.type.KeyType
 import org.pgpainless.key.generation.type.eddsa_legacy.EdDSALegacyCurve
@@ -50,9 +52,9 @@ class Keyring(private val dir: File) {
       try {
         parse(data)
       } catch (e: Exception) {
-        throw PassException("This file does not contain a PGP key.", e)
+        throw PassException(whyNoKey(data), e)
       }
-    if (parsed.isEmpty()) throw PassException("This file does not contain a PGP key.")
+    if (parsed.isEmpty()) throw PassException(whyNoKey(data))
     val known = certificates().associateBy { it.id() }
     return parsed
       .groupBy { it.id() }
@@ -64,6 +66,50 @@ class Keyring(private val dir: File) {
         file(id).writeAtomically(result.toAsciiArmoredString().toByteArray())
         describe(result)
       }
+  }
+
+  /** Whether [data] is an encrypted backup of a key, as made by OpenKeychain or Android Password Store. */
+  fun isBackup(data: ByteArray): Boolean {
+    val start = String(data, 0, minOf(data.size, 4096), Charsets.ISO_8859_1)
+    // Without armor, the message begins with a packet for a passphrase (tag 3)
+    val first = data.firstOrNull()?.toInt()?.and(0xff)
+    return "-----BEGIN PGP MESSAGE-----" in start || first == 0xc3 || first == 0x8c
+  }
+
+  /** Decrypts a backup. Returns null if [code] is wrong. */
+  fun openBackup(data: ByteArray, code: String): ByteArray? {
+    val digits = code.filter { it.isDigit() }
+    // Backup codes consist of nine groups of digits, which may be typed without the dashes
+    val grouped = digits.chunked(4).joinToString("-").takeIf { digits.length == 36 }
+    return listOfNotNull(code, code.trim(), grouped).distinct().firstNotNullOfOrNull { attempt ->
+      runCatching {
+          val pgp = PGPainless.getInstance()
+          val options = ConsumerOptions.get(pgp).addMessagePassphrase(Passphrase(attempt.toCharArray()))
+          val output = ByteArrayOutputStream()
+          // Closing the stream verifies the integrity of the message
+          pgp
+            .processMessage()
+            .onInputStream(ByteArrayInputStream(data))
+            .withOptions(options)
+            .use { it.copyTo(output) }
+          output.toByteArray()
+        }
+        .getOrNull()
+    }
+  }
+
+  /** Names the files that are easily mistaken for a key. */
+  private fun whyNoKey(data: ByteArray): String {
+    val start = String(data, 0, minOf(data.size, 4096), Charsets.ISO_8859_1).trimStart()
+    return when {
+      data.isEmpty() -> "This file is empty."
+      isBackup(data) -> "This file is an encrypted backup, its backup code is needed."
+      start.startsWith("ssh-") ||
+        start.startsWith("ecdsa-") ||
+        Regex("-----BEGIN ([A-Z]+ )?PRIVATE KEY-----").containsMatchIn(start) ->
+        "This is an SSH key, which is only for signing in to a server. Choose the file with your GPG key, it opens your passwords."
+      else -> "This file does not contain a GPG key."
+    }
   }
 
   /** E.g. to take over a new expiry date without losing the secret key. */

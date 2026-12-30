@@ -10,7 +10,7 @@ android {
 
   defaultConfig {
     // Cannot be changed any more once the app has been published
-    applicationId = "dev.newandroidpass"
+    applicationId = "sci.bigal.passrc"
     minSdk = 26
     targetSdk = 37
     versionCode = 1
@@ -46,7 +46,10 @@ android {
       setOf("META-INF/**", "**/*.version", "**/*.kotlin_module", "**/plugin.properties", "OSGI-INF/**", "about.html")
   }
 
-  testOptions { unitTests.isIncludeAndroidResources = true }
+  testOptions {
+    unitTests.isIncludeAndroidResources = true
+    unitTests.all { it.maxParallelForks = 3 }
+  }
 }
 
 dependencies {
@@ -60,6 +63,7 @@ dependencies {
   implementation("androidx.core:core-ktx:1.20.0")
   implementation("androidx.fragment:fragment-ktx:1.9.2")
   implementation("androidx.biometric:biometric:1.4.0")
+  implementation("androidx.autofill:autofill:1.3.0")
 
   testImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
   testImplementation("junit:junit:4.13.2")

@@ -4,10 +4,14 @@
  */
 package dev.newandroidpass
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
@@ -20,6 +24,7 @@ import dev.newandroidpass.ui.AppFrame
 import dev.newandroidpass.ui.PassTheme
 import javax.crypto.Cipher
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** What all windows of the app have in common: locking, the fingerprint prompt and the theme. */
@@ -31,6 +36,10 @@ abstract class SecureActivity : FragmentActivity(), Authenticator {
   override val hasFingerprint
     get() =
       BiometricManager.from(this).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+
+  private var networkAnswer: CompletableDeferred<Boolean>? = null
+  private val networkRequest =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { networkAnswer?.complete(it) }
 
   @Composable abstract fun Content()
 
@@ -44,7 +53,7 @@ abstract class SecureActivity : FragmentActivity(), Authenticator {
           val flag = WindowManager.LayoutParams.FLAG_SECURE
           window.setFlags(if (secure) flag else 0, flag)
           WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !palette.dark
+            isAppearanceLightStatusBars = !palette.inBars().dark
             isAppearanceLightNavigationBars = !palette.dark
           }
         }
@@ -66,7 +75,18 @@ abstract class SecureActivity : FragmentActivity(), Authenticator {
 
   override fun onDestroy() {
     super.onDestroy()
+    networkAnswer?.complete(false)
     if (model.authenticator === this) model.authenticator = null
+  }
+
+  override suspend fun allowLocalNetwork(): Boolean {
+    // Older versions do not have this permission and allow every connection
+    if (Build.VERSION.SDK_INT < 37) return true
+    val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+    if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return true
+    val answer = CompletableDeferred<Boolean>().also { networkAnswer = it }
+    networkRequest.launch(permission)
+    return answer.await()
   }
 
   override suspend fun unlock(cipher: Cipher, title: String): Cipher? =

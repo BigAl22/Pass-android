@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import dev.newandroidpass.ui.CustomTheme
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -19,9 +20,23 @@ class Settings(context: Context) {
 
   var theme by text("System")
   var accent by number(0)
+  private var savedThemes by text("[]")
+  private var parsedThemes: Pair<String, List<CustomTheme>>? = null
+
+  /** Made by the user. */
+  var customThemes: List<CustomTheme>
+    get() {
+      val text = savedThemes
+      return (parsedThemes?.takeIf { it.first == text } ?: (text to CustomTheme.read(text)).also { parsedThemes = it }).second
+    }
+    set(value) {
+      savedThemes = CustomTheme.write(value)
+    }
+
   var clipboardSeconds by number(45) // as in pass
   var lockSeconds by number(60)
   var allowScreenshots by flag(false)
+  var pinAfterFingerprint by flag(true)
   var askForCategory by flag(true)
   var syncAfterChanges by flag(false)
 

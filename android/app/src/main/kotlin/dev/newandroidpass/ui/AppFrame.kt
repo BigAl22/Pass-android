@@ -18,6 +18,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,8 +35,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -44,6 +47,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +57,9 @@ import dev.newandroidpass.Screen
 
 @Composable
 fun PassTheme(model: AppModel, content: @Composable (Palette) -> Unit) {
-  val palette = paletteFor(model.settings.theme, model.settings.accent)
+  val settings = model.settings
+  val draft = model.themeDraft?.takeIf { model.screens.last() == Screen.Theme }?.palette
+  val palette = remember(draft) { draft?.readable() } ?: paletteFor(settings.theme, settings.accent, settings.customThemes)
   CompositionLocalProvider(LocalPalette provides palette) { content(palette) }
 }
 
@@ -76,9 +82,25 @@ fun AppFrame(model: AppModel, version: String) {
   val page = (pages + settingsPage).firstOrNull { it.screen == screen }
   BackHandler(menuOpen || model.screens.size > 1) { if (menuOpen) menuOpen = false else model.back() }
 
-  Box(Modifier.fillMaxSize().background(palette.background)) {
+  val settings = Command(Icons.Settings, "Settings", screen == Screen.Settings) {
+    if (screen != Screen.Settings) model.switchTo(Screen.Settings)
+  }
+  val lock = Command(Icons.Lock, "Lock now") {
+    model.lock()
+    model.report("Locked.")
+  }
+  val isEditor = screen == Screen.Edit || screen == Screen.Theme
+  val footer =
+    when {
+      isEditor -> emptyList() // leaving would lose what was typed
+      screen is Screen.View -> listOf(lock) // has many commands of its own
+      else -> listOf(settings, lock)
+    }
+
+  Box(Modifier.fillMaxSize().background(palette.background).backdrop(palette)) {
     Column(
       Modifier.fillMaxSize()
+        .onSwipe(toRight = true, enabled = model.isSetUp && !isEditor) { menuOpen = true }
         .windowInsetsPadding(WindowInsets.safeDrawing)
         .hiddenFromScreenReaders(model.question != null || menuOpen)
     ) {
@@ -89,8 +111,10 @@ fun AppFrame(model: AppModel, version: String) {
       } else {
         TitleBar(
           when (screen) {
+            is Screen.Category -> screen.path.replace("/", " / ")
             is Screen.View -> dev.newandroidpass.core.Entry(screen.name).title
             Screen.Edit -> if (model.draft.original == null) "New password" else "Edit"
+            Screen.Theme -> "Your theme"
             else -> page?.title.orEmpty()
           }
         ) {
@@ -99,21 +123,28 @@ fun AppFrame(model: AppModel, version: String) {
         }
         Status(model)
         val modifier = Modifier.weight(1f)
-        when (screen) {
-          Screen.Passwords -> PasswordsScreen(model, modifier)
-          is Screen.View -> ViewScreen(model, screen, modifier)
-          Screen.Edit -> EditScreen(model, modifier)
-          Screen.Generator -> GeneratorScreen(model, modifier)
-          Screen.Keys -> KeysScreen(model, modifier)
-          Screen.Health -> HealthScreen(model, modifier)
-          Screen.Settings -> SettingsScreen(model, version, modifier)
+        CompositionLocalProvider(LocalFooter provides footer) {
+          when (screen) {
+            Screen.Passwords -> PasswordsScreen(model, "", modifier)
+            // Each category has its own search text and position in the list
+            is Screen.Category -> key(screen.path) { PasswordsScreen(model, screen.path, modifier) }
+            is Screen.View -> ViewScreen(model, screen, modifier)
+            Screen.Edit -> EditScreen(model, modifier)
+            Screen.Generator -> GeneratorScreen(model, modifier)
+            Screen.Keys -> KeysScreen(model, modifier)
+            Screen.Health -> HealthScreen(model, modifier)
+            Screen.Settings -> SettingsScreen(model, version, modifier)
+            Screen.Theme -> ThemeScreen(model, modifier)
+          }
         }
       }
     }
 
     AnimatedVisibility(menuOpen, enter = fadeIn(), exit = fadeOut()) {
       Box(
-        Modifier.fillMaxSize().background(Color(0x99000000)).clickable(null, null) { menuOpen = false }
+        Modifier.fillMaxSize().background(Color(0x99000000))
+          .onSwipe(toRight = false) { menuOpen = false }
+          .clickable(null, null) { menuOpen = false }
       )
     }
     AnimatedVisibility(
@@ -121,35 +152,45 @@ fun AppFrame(model: AppModel, version: String) {
       enter = slideInHorizontally { -it },
       exit = slideOutHorizontally { -it },
     ) {
-      Column(
-        Modifier.width(300.dp)
-          .fillMaxHeight()
-          .background(palette.chrome)
-          .windowInsetsPadding(WindowInsets.safeDrawing)
-      ) {
-        IconButton(Icons.Menu, "Close menu") { menuOpen = false }
-        for (item in pages) {
-          val badge =
-            model.damage?.size?.takeIf { it > 0 && item.screen == Screen.Health }?.toString()
-          MenuItem(item.icon, item.title, item.screen == screen, badge) {
-            menuOpen = false
-            model.switchTo(item.screen)
+      val palette = palette.inBars()
+      CompositionLocalProvider(LocalPalette provides palette) {
+        Column(
+          Modifier.width(300.dp)
+            .fillMaxHeight()
+            .background(palette.chrome)
+            .onSwipe(toRight = false) { menuOpen = false }
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+          IconButton(Icons.Menu, "Close menu") { menuOpen = false }
+          for (item in pages) {
+            val badge =
+              model.damage?.size?.takeIf { it > 0 && item.screen == Screen.Health }?.toString()
+            MenuItem(item.icon, item.title, item.screen == screen, badge) {
+              menuOpen = false
+              model.switchTo(item.screen)
+            }
           }
-        }
-        Spacer(Modifier.weight(1f))
-        MenuItem(Icons.Lock, "Lock now", false) {
-          menuOpen = false
-          model.lock()
-          model.report("Locked.")
-        }
-        Spacer(Modifier.fillMaxWidth().height(1.dp).background(palette.divider))
-        MenuItem(settingsPage.icon, settingsPage.title, screen == Screen.Settings) {
-          menuOpen = false
-          model.switchTo(Screen.Settings)
         }
       }
     }
     Questions(model)
+  }
+}
+
+/** Lists and sliders that are moved sideways themselves come first. */
+@Composable
+private fun Modifier.onSwipe(toRight: Boolean, enabled: Boolean = true, action: () -> Unit): Modifier {
+  val current by rememberUpdatedState(action)
+  if (!enabled) return this
+  return pointerInput(toRight) {
+    var distance = 0f
+    detectHorizontalDragGestures(
+      onDragStart = { distance = 0f },
+      onDragEnd = { if ((if (toRight) distance else -distance) > 56.dp.toPx()) current() },
+    ) { change, amount ->
+      change.consume()
+      distance += amount
+    }
   }
 }
 
@@ -159,23 +200,28 @@ fun Modifier.hiddenFromScreenReaders(hidden: Boolean) =
 
 @Composable
 fun TitleBar(title: String, navigation: @Composable () -> Unit = { Spacer(Modifier.width(16.dp)) }) {
-  val palette = LocalPalette.current
-  Row(
-    Modifier.fillMaxWidth().height(56.dp).drawBehind {
-      if (palette.look != Look.Flat)
-        drawRect(palette.divider, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
-      if (palette.look == Look.Neon)
-        drawRect(palette.accent, Offset(0f, size.height - 3.dp.toPx()), Size(72.dp.toPx(), 3.dp.toPx()))
-    },
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    navigation()
-    Title(
-      title,
-      Modifier.weight(1f).padding(horizontal = 8.dp),
-      color = if (palette.look == Look.Neon) palette.accent else palette.text,
-      weight = if (palette.look == Look.Neon) FontWeight.Medium else FontWeight.Light,
-    )
+  val page = LocalPalette.current
+  val palette = page.inBars()
+  CompositionLocalProvider(LocalPalette provides palette) {
+    Row(
+      Modifier.fillMaxWidth().height(56.dp).drawBehind {
+        // Also behind the status bar of Android, which is above
+        if (page.hasOwnBars) drawRect(palette.background, Offset(0f, -200.dp.toPx()), Size(size.width, size.height + 200.dp.toPx()))
+        if (palette.outlined)
+          drawRect(palette.divider, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
+        if (palette.accentTitles)
+          drawRect(palette.accent, Offset(0f, size.height - 3.dp.toPx()), Size(72.dp.toPx(), 3.dp.toPx()))
+      },
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      navigation()
+      Title(
+        title,
+        Modifier.weight(1f).padding(horizontal = 8.dp),
+        color = if (palette.accentTitles) palette.accentText else palette.text,
+        weight = if (palette.accentTitles) FontWeight.Medium else FontWeight.Light,
+      )
+    }
   }
 }
 

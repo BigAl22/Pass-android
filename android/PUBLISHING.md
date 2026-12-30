@@ -2,7 +2,8 @@
 
 Rules this project follows, so that it can be published:
 
-* Only `INTERNET` and `USE_BIOMETRIC` (with `USE_FINGERPRINT` for old phones) are requested. No accessibility service, no
+* Only `INTERNET`, `USE_BIOMETRIC` (with `USE_FINGERPRINT` for old phones) and `ACCESS_LOCAL_NETWORK` are
+  requested, the last one only when the user connects to a server at home. No accessibility service, no
   `QUERY_ALL_PACKAGES`, no `MANAGE_EXTERNAL_STORAGE`. Files are opened with the system's file picker.
 * Autofill uses `AutofillService`.
 * The only native library is `libandroidx.graphics.path.so` from Compose, which is aligned for 16 KB
@@ -16,7 +17,9 @@ To decide before the first upload, because it cannot be changed later: `applicat
 
 To do before the first upload:
 
-* A final name in `strings.xml`. It must not contain "Android" or the name of another app.
+* Check the name in `strings.xml`. The store allows 30 characters. "pass" is the name of the original
+  program, so say in the description that the app is not made by its author. "Android" and "Unix" are
+  trademarks, which matters if the description uses them.
 * A signing key, a privacy policy, a description and screenshots.
 * A public repository with the source code, linked in the app and the description (GPL).
 * For a new personal developer account: 12 testers for 14 days.

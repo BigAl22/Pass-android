@@ -55,8 +55,20 @@ class Secrets(context: Context) {
     return cipher(Cipher.ENCRYPT_MODE, key(passphraseName(fingerprint), true))
   }
 
-  fun savePassphrase(fingerprint: String, cipher: Cipher, passphrase: CharArray) =
-    store(passphraseName(fingerprint), cipher, String(passphrase).toByteArray())
+  /** The [passphrase] is already locked with a PIN if [hasPin]. */
+  fun savePassphrase(fingerprint: String, cipher: Cipher, passphrase: ByteArray, hasPin: Boolean) {
+    if (hasPin) File(dir, pinName(fingerprint)).writeText("0")
+    store(passphraseName(fingerprint), cipher, passphrase)
+  }
+
+  /** Whether a PIN is needed after the fingerprint. */
+  fun hasPin(fingerprint: String) = has(pinName(fingerprint))
+
+  /** How often a wrong PIN was entered. It is kept in a file, so that restarting the app does not help. */
+  fun failedPins(fingerprint: String): Int =
+    File(dir, pinName(fingerprint)).readText().toIntOrNull() ?: Int.MAX_VALUE
+
+  fun setFailedPins(fingerprint: String, count: Int) = File(dir, pinName(fingerprint)).writeText("$count")
 
   /** Returns null if the fingerprints of the phone have changed and the passphrase is needed. */
   fun cipherToLoad(fingerprint: String): Cipher? =
@@ -68,15 +80,22 @@ class Secrets(context: Context) {
       null
     }
 
-  fun loadPassphrase(fingerprint: String, cipher: Cipher): CharArray =
-    String(cipher.doFinal(load(passphraseName(fingerprint)).second)).toCharArray()
+  /** As it was given to [savePassphrase]. */
+  fun loadPassphrase(fingerprint: String, cipher: Cipher): ByteArray =
+    cipher.doFinal(load(passphraseName(fingerprint)).second)
 
   fun forgetPassphrase(fingerprint: String) {
     remove(passphraseName(fingerprint))
+    remove(pinName(fingerprint))
     keyStore.deleteEntry(passphraseName(fingerprint))
   }
 
-  private fun passphraseName(fingerprint: String) = "passphrase-$fingerprint"
+  fun forgetPassphrases() =
+    dir.list().orEmpty().filter { it.startsWith(PASSPHRASE) }.forEach { forgetPassphrase(it.removePrefix(PASSPHRASE)) }
+
+  private fun passphraseName(fingerprint: String) = PASSPHRASE + fingerprint
+
+  private fun pinName(fingerprint: String) = "pin-$fingerprint"
 
   private fun cipher(mode: Int, key: SecretKey, iv: ByteArray? = null): Cipher =
     Cipher.getInstance("AES/GCM/NoPadding").apply {
@@ -118,5 +137,6 @@ class Secrets(context: Context) {
   private companion object {
     const val ANDROID = "AndroidKeyStore"
     const val GENERAL_KEY = "secrets"
+    const val PASSPHRASE = "passphrase-"
   }
 }
